@@ -14,19 +14,34 @@ let currentConfig = null;
 const animUniforms = {
   uTime: { value: 0 },
   uPantIntensity: { value: 1.0 },
-  uHeadYaw: { value: 0 },   // 左右轉頭 (rad)
-  uHeadRoll: { value: 0 },  // 微歪頭 (rad)
+  uHeadYaw: { value: 0 },     // 左右轉頭 (rad)
+  uHeadPitch: { value: 0 },   // 低頭／抬頭 (rad, 正值向下)
+  uHeadRoll: { value: 0 },    // 微歪頭 (rad)
+  uLieFactor: { value: 0 },   // 0 = 坐正, 1 = 前伏趴下休息
+  uWiggle: { value: 0 },      // 開心左右搖擺強度
   uMinY: { value: 0 },
   uMaxY: { value: 1 },
   uChestCenterZ: { value: 0 }
 };
 
-// 轉頭與專心狀態機
+// 轉頭與互動動作狀態機
 const headState = {
   targetYaw: 0,
+  targetPitch: 0,
   targetRoll: 0,
   nextSwitchTime: 2.0,
   focusUntil: 0
+};
+
+const actionState = {
+  elapsed: 0,
+  isLying: false,
+  spinStart: -1,
+  spinDuration: 1.15,
+  sniffUntil: 0,
+  wiggleUntil: 0,
+  dogModel: null,
+  baseModelY: 0
 };
 
 // 初始化背景圖片
@@ -158,8 +173,64 @@ function scheduleNextIdleOs() {
   }, delay);
 }
 
+function triggerDogAction(action) {
+  const p = currentConfig.dogProfile;
+  const favFood = (p.favoriteFood || '零食').split('、')[0];
+  const owner = p.ownerCallName || '主人';
+  const t = actionState.elapsed;
+
+  if (action === 'spin') {
+    actionState.spinStart = t;
+    headState.targetYaw = 0;
+    headState.targetRoll = 0.08;
+    headState.focusUntil = t + 1.5;
+    const msgs = [
+      `（開心地原地轉了一圈）準備好了！${owner}要帶我出去玩了嗎？`,
+      `（轉圈圈＋搖搖身體）只要想到${favFood}，我就電力滿滿！`
+    ];
+    showOsBubble(msgs[Math.floor(Math.random() * msgs.length)]);
+  } else if (action === 'lie') {
+    actionState.isLying = !actionState.isLying;
+    const btn = document.getElementById('btn-lie-toggle');
+    if (btn) {
+      btn.classList.toggle('active', actionState.isLying);
+      btn.textContent = actionState.isLying ? '🪑 坐好' : '🛌 趴下';
+    }
+    if (actionState.isLying) {
+      showOsBubble(`（把胸口壓低靠在前腳上趴好）先趴著休息一下，等${owner}叫我或開飯～`);
+    } else {
+      showOsBubble(`（精神抖擻地坐正）坐好囉！這樣是不是可以吃${favFood}了？`);
+    }
+  } else if (action === 'sniff') {
+    actionState.sniffUntil = t + 3.4;
+    headState.focusUntil = t + 3.6;
+    const msgs = [
+      `（把鼻子壓低左右聞聞）這附近是不是藏了${favFood}的味道！？`,
+      `（吸吸鼻子到處嗅探）嗯……聞到${owner}的味道，還有點心的香味！`
+    ];
+    showOsBubble(msgs[Math.floor(Math.random() * msgs.length)]);
+  } else if (action === 'wiggle') {
+    actionState.wiggleUntil = t + 3.2;
+    headState.targetYaw = 0;
+    headState.targetRoll = (Math.random() > 0.5 ? 1 : -1) * 0.14;
+    headState.focusUntil = t + 3.4;
+    const msgs = [
+      `（整隻狗開心地左右搖晃靠過來）${owner}摸摸我！我最喜歡貼在${owner}身邊了～`,
+      `（興奮吐氣哈啊哈啊）只要待在${owner}旁邊，全身都要晃起來啦！`
+    ];
+    showOsBubble(msgs[Math.floor(Math.random() * msgs.length)]);
+  }
+  scheduleNextIdleOs();
+}
+
 // 對話框與設定面板事件
 function initUIEvents() {
+  document.querySelectorAll('.action-btn[data-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      triggerDogAction(btn.dataset.action);
+    });
+  });
+
   const drawer = document.getElementById('settings-drawer');
   document.getElementById('btn-open-settings').addEventListener('click', () => drawer.classList.remove('hidden'));
   document.getElementById('btn-close-settings').addEventListener('click', () => drawer.classList.add('hidden'));
@@ -206,7 +277,7 @@ function initUIEvents() {
     // 2. 狗狗立刻轉正看向鏡頭並微歪頭（專心聽）
     headState.targetYaw = 0;
     headState.targetRoll = (Math.random() > 0.5 ? 1 : -1) * 0.14; // 約 8 度好奇歪頭
-    headState.focusUntil = performance.now() * 0.001 + 4.5;
+    headState.focusUntil = actionState.elapsed + 4.5;
 
     // 3. 跳出一句無聲的反應 OS
     const pool = buildDynamicOsPool(true);
@@ -303,7 +374,10 @@ function initThree() {
             shader.uniforms.uTime = animUniforms.uTime;
             shader.uniforms.uPantIntensity = animUniforms.uPantIntensity;
             shader.uniforms.uHeadYaw = animUniforms.uHeadYaw;
+            shader.uniforms.uHeadPitch = animUniforms.uHeadPitch;
             shader.uniforms.uHeadRoll = animUniforms.uHeadRoll;
+            shader.uniforms.uLieFactor = animUniforms.uLieFactor;
+            shader.uniforms.uWiggle = animUniforms.uWiggle;
             shader.uniforms.uMinY = animUniforms.uMinY;
             shader.uniforms.uMaxY = animUniforms.uMaxY;
             shader.uniforms.uToWorld = { value: toWorld };
@@ -313,7 +387,10 @@ function initThree() {
               uniform float uTime;
               uniform float uPantIntensity;
               uniform float uHeadYaw;
+              uniform float uHeadPitch;
               uniform float uHeadRoll;
+              uniform float uLieFactor;
+              uniform float uWiggle;
               uniform float uMinY;
               uniform float uMaxY;
               uniform mat4 uToWorld;
@@ -339,11 +416,34 @@ function initThree() {
               worldPos.xz *= (1.0 + breathWave * 0.024 * chestWeight);
               worldPos.y += breathWave * 0.014 * upperLiftWeight;
 
-              // 2. 頸部與頭部平滑左轉、右轉與微歪頭 (hNorm > 0.56 逐漸過渡到頭部)
+              // 2. 開心撒嬌左右搖擺與微前傾
+              if (uWiggle > 0.001) {
+                float swayWeight = smoothstep(0.12, 0.78, hNorm);
+                worldPos.x += sin(uTime * 11.5) * 0.045 * uWiggle * swayWeight;
+                worldPos.z += 0.045 * uWiggle * swayWeight;
+              }
+
+              // 3. 近似伏低趴下休息（腳掌貼地不動，上半身順勢壓低微前傾）
+              if (uLieFactor > 0.001) {
+                float lieBodyWeight = smoothstep(0.08, 0.72, hNorm);
+                float lieForwardWeight = smoothstep(0.16, 0.76, hNorm);
+                worldPos.y = mix(worldPos.y, worldPos.y * 0.62, uLieFactor * 0.72 * lieBodyWeight);
+                worldPos.z += 0.15 * uLieFactor * lieForwardWeight;
+              }
+
+              // 4. 頸部與頭部平滑低頭、左右轉頭與微歪頭 (hNorm > 0.56 逐漸過渡到頭部)
               float headWeight = smoothstep(0.56, 0.76, hNorm);
               if (headWeight > 0.001) {
-                float neckY = mix(uMinY, uMaxY, 0.62);
-                vec3 p = worldPos - vec3(0.0, neckY, 0.05);
+                float neckY = mix(uMinY, uMaxY, 0.62) * (1.0 - 0.24 * uLieFactor);
+                float neckZ = 0.05 + 0.11 * uLieFactor;
+                vec3 pivot = vec3(0.0, neckY, neckZ);
+                vec3 p = worldPos - pivot;
+
+                // X 軸低頭/仰頭 (Pitch)
+                float pitch = uHeadPitch * headWeight;
+                float cp = cos(pitch);
+                float sp = sin(pitch);
+                p.yz = mat2(cp, -sp, sp, cp) * p.yz;
 
                 // Z 軸歪頭 (Roll)
                 float r = uHeadRoll * headWeight;
@@ -357,7 +457,7 @@ function initThree() {
                 float sy = sin(yAng);
                 p.xz = mat2(cy, sy, -sy, cy) * p.xz;
 
-                worldPos = p + vec3(0.0, neckY, 0.05);
+                worldPos = p + pivot;
               }
 
               transformed = (uToLocal * vec4(worldPos, 1.0)).xyz;
@@ -367,6 +467,8 @@ function initThree() {
         }
       });
 
+      actionState.dogModel = model;
+      actionState.baseModelY = model.position.y;
       scene.add(model);
       showOsBubble(`（搖晃著身體，開心地哈啊哈啊吐氣）${currentConfig.dogProfile.ownerCallName}來陪我了！`);
     },
@@ -387,30 +489,62 @@ function initThree() {
   function animate() {
     requestAnimationFrame(animate);
     const t = clock.getElapsedTime();
+    actionState.elapsed = t;
     animUniforms.uTime.value = t;
 
-    // 隨機左轉頭、右轉頭與微歪頭排程
-    if (t > headState.focusUntil && t > headState.nextSwitchTime) {
-      const r = Math.random();
-      if (r < 0.35) {
-        // 左轉頭 (+12° ~ +24°)
-        headState.targetYaw = (12 + Math.random() * 12) * (Math.PI / 180);
-        headState.targetRoll = (Math.random() - 0.5) * 0.1;
-      } else if (r < 0.70) {
-        // 右轉頭 (-12° ~ -24°)
-        headState.targetYaw = -(12 + Math.random() * 12) * (Math.PI / 180);
-        headState.targetRoll = (Math.random() - 0.5) * 0.1;
-      } else {
-        // 看向正面 + 好奇微歪頭
-        headState.targetYaw = (Math.random() - 0.5) * 0.08;
-        headState.targetRoll = (Math.random() > 0.5 ? 1 : -1) * (0.06 + Math.random() * 0.07);
+    // 聞聞（低頭嗅探）與隨機轉頭排程
+    if (t < actionState.sniffUntil) {
+      headState.targetPitch = 0.28 + Math.sin(t * 14.0) * 0.06;
+      headState.targetYaw = Math.sin(t * 4.5) * 0.26;
+      headState.targetRoll = Math.sin(t * 3.0) * 0.05;
+    } else {
+      headState.targetPitch = actionState.isLying ? 0.14 : 0.0;
+      if (t > headState.focusUntil && t > headState.nextSwitchTime) {
+        const r = Math.random();
+        if (r < 0.35) {
+          // 左轉頭 (+12° ~ +24°)
+          headState.targetYaw = (12 + Math.random() * 12) * (Math.PI / 180);
+          headState.targetRoll = (Math.random() - 0.5) * 0.1;
+        } else if (r < 0.70) {
+          // 右轉頭 (-12° ~ -24°)
+          headState.targetYaw = -(12 + Math.random() * 12) * (Math.PI / 180);
+          headState.targetRoll = (Math.random() - 0.5) * 0.1;
+        } else {
+          // 看向正面 + 好奇微歪頭
+          headState.targetYaw = (Math.random() - 0.5) * 0.08;
+          headState.targetRoll = (Math.random() > 0.5 ? 1 : -1) * (0.06 + Math.random() * 0.07);
+        }
+        headState.nextSwitchTime = t + 2.8 + Math.random() * 3.8;
       }
-      headState.nextSwitchTime = t + 2.8 + Math.random() * 3.8;
     }
 
+    // 轉一圈動畫（整體旋轉 + 輕微彈跳）
+    if (actionState.dogModel && actionState.spinStart >= 0) {
+      const p = (t - actionState.spinStart) / actionState.spinDuration;
+      if (p >= 1) {
+        actionState.spinStart = -1;
+        actionState.dogModel.rotation.y = 0;
+        actionState.dogModel.position.y = actionState.baseModelY;
+      } else {
+        const eased = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+        actionState.dogModel.rotation.y = eased * Math.PI * 2;
+        actionState.dogModel.position.y = actionState.baseModelY + Math.sin(p * Math.PI) * 0.065;
+      }
+    }
+
+    // 撒嬌、趴下與喘氣頻率過渡
+    const targetLie = actionState.isLying ? 1.0 : 0.0;
+    const targetWiggle = t < actionState.wiggleUntil ? 1.0 : 0.0;
+    const isExcited = t < actionState.wiggleUntil || actionState.spinStart >= 0;
+    const targetPant = isExcited ? 1.45 : (actionState.isLying ? 0.55 : 1.0);
+
     // 平滑阻尼插值
-    animUniforms.uHeadYaw.value = THREE.MathUtils.lerp(animUniforms.uHeadYaw.value, headState.targetYaw, 0.045);
-    animUniforms.uHeadRoll.value = THREE.MathUtils.lerp(animUniforms.uHeadRoll.value, headState.targetRoll, 0.05);
+    animUniforms.uHeadYaw.value = THREE.MathUtils.lerp(animUniforms.uHeadYaw.value, headState.targetYaw, 0.06);
+    animUniforms.uHeadPitch.value = THREE.MathUtils.lerp(animUniforms.uHeadPitch.value, headState.targetPitch, 0.07);
+    animUniforms.uHeadRoll.value = THREE.MathUtils.lerp(animUniforms.uHeadRoll.value, headState.targetRoll, 0.06);
+    animUniforms.uLieFactor.value = THREE.MathUtils.lerp(animUniforms.uLieFactor.value, targetLie, 0.055);
+    animUniforms.uWiggle.value = THREE.MathUtils.lerp(animUniforms.uWiggle.value, targetWiggle, 0.08);
+    animUniforms.uPantIntensity.value = THREE.MathUtils.lerp(animUniforms.uPantIntensity.value, targetPant, 0.06);
 
     controls.update();
     renderer.render(scene, camera);

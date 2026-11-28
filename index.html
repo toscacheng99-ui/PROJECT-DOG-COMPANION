@@ -41,8 +41,14 @@
   <!-- 使用者發送的訊息浮動氣泡 -->
   <div id="user-bubble-container"></div>
 
-  <!-- 底部純文字輸入框（不會調用 API 回答） -->
+  <!-- 底部互動動作列 + 純文字輸入框（不會調用 API 回答） -->
   <footer class="chat-footer">
+    <div class="action-bar" aria-label="狗狗互動動作">
+      <button type="button" class="action-btn" data-action="spin">🔄 轉一圈</button>
+      <button type="button" class="action-btn" id="btn-lie-toggle" data-action="lie">🛌 趴下</button>
+      <button type="button" class="action-btn" data-action="sniff">👃 聞聞</button>
+      <button type="button" class="action-btn" data-action="wiggle">💛 撒嬌</button>
+    </div>
     <form id="chat-form" class="chat-bar">
       <input
         type="text"
