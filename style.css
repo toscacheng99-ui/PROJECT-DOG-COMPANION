@@ -24,6 +24,14 @@ html, body {
   transition: background-image 0.4s ease;
 }
 
+#bg-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 60%, rgba(10, 12, 18, 0.08) 0%, rgba(10, 12, 18, 0.34) 100%);
+  pointer-events: none;
+}
+
 #dog-canvas {
   position: fixed;
   inset: 0;
@@ -82,6 +90,62 @@ html, body {
 .top-actions {
   display: flex;
   gap: 8px;
+  align-items: center;
+}
+
+.bg-picker-wrap {
+  position: relative;
+}
+
+.bg-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 168px;
+  background: rgba(17, 20, 27, 0.92);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  z-index: 25;
+}
+
+.bg-popover.hidden {
+  display: none;
+}
+
+.bg-option {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: #f1f5f9;
+  border: none;
+  border-radius: 9px;
+  padding: 8px 11px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  display: block;
+}
+
+.bg-option:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.bg-option.active {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.bg-popover-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 2px 4px;
 }
 
 .icon-btn {

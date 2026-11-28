@@ -156,20 +156,64 @@ function createLongLabradorTailGeometry() {
   return geom;
 }
 
-// 初始化背景圖片
+const DEFAULT_BG_PATH = './images/bg-livingroom.jpg';
+
+const BG_SCENE_OS = {
+  './images/bg-livingroom.jpg': '（看著熟悉的米色沙發和木地板）回到客廳最放鬆了，想靠在主人腳邊～',
+  './images/bg-balcony.jpg': '（吸吸鼻子）陽台陽光好暖和，花盆旁邊的空氣好舒服喔！',
+  './images/bg-greenhouse.jpg': '（歪著頭看漂亮的蘭花）花房裡香香的，好適合跟主人一起慢慢逛！',
+  './images/bg-walkway.jpg': '（耳朵豎起來、眼睛發亮）這條散步道……是要帶我出去玩了嗎！？',
+  'dark': '（靜靜待在主人身邊，哈啊哈啊地喘氣陪伴中～）'
+};
+
+// 初始化背景圖片與環境選擇面板
 function initBackground() {
   const bgLayer = document.getElementById('bg-layer');
-  const savedBg = localStorage.getItem(STORAGE_KEY_BG);
-  if (savedBg) {
-    bgLayer.style.backgroundImage = `url(${savedBg})`;
-  } else {
-    // 嘗試載入預設 ./images/bg.jpg，若不存在則保留 CSS 漸層背景
-    const testImg = new Image();
-    testImg.onload = () => {
-      bgLayer.style.backgroundImage = `url(./images/bg.jpg)`;
-    };
-    testImg.src = './images/bg.jpg';
+  const popover = document.getElementById('bg-popover');
+  const btnPicker = document.getElementById('btn-bg-picker');
+  const optionButtons = document.querySelectorAll('.bg-option[data-bg]');
+
+  function applyBackground(value, { save = true, notify = false } = {}) {
+    if (value === 'dark') {
+      bgLayer.style.backgroundImage = 'radial-gradient(circle at 50% 45%, #3b4252 0%, #181b22 100%)';
+    } else {
+      bgLayer.style.backgroundImage = `url(${value})`;
+    }
+    optionButtons.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.bg === value);
+    });
+    if (save) {
+      try {
+        localStorage.setItem(STORAGE_KEY_BG, value);
+      } catch (err) {
+        console.warn('背景圖片太大無法永久快取，僅套用本次瀏覽：', err);
+      }
+    }
+    if (notify && BG_SCENE_OS[value] && currentConfig) {
+      showOsBubble(BG_SCENE_OS[value]);
+    }
   }
+
+  const savedBg = localStorage.getItem(STORAGE_KEY_BG);
+  applyBackground(savedBg || DEFAULT_BG_PATH, { save: false, notify: false });
+
+  btnPicker.addEventListener('click', (e) => {
+    e.stopPropagation();
+    popover.classList.toggle('hidden');
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!popover.classList.contains('hidden') && !e.target.closest('.bg-picker-wrap')) {
+      popover.classList.add('hidden');
+    }
+  });
+
+  optionButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyBackground(btn.dataset.bg, { save: true, notify: true });
+      popover.classList.add('hidden');
+    });
+  });
 
   document.getElementById('bg-upload').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
@@ -191,24 +235,12 @@ function initBackground() {
         canvas.height = h;
         canvas.getContext('2d').drawImage(img, 0, 0, w, h);
         const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-        bgLayer.style.backgroundImage = `url(${dataUrl})`;
-        try {
-          localStorage.setItem(STORAGE_KEY_BG, dataUrl);
-        } catch (err) {
-          console.warn('背景圖片太大無法永久快取，僅套用本次瀏覽：', err);
-        }
+        applyBackground(dataUrl, { save: true, notify: false });
+        popover.classList.add('hidden');
       };
       img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
-  });
-
-  document.getElementById('btn-reset-bg').addEventListener('click', () => {
-    localStorage.removeItem(STORAGE_KEY_BG);
-    bgLayer.style.backgroundImage = 'radial-gradient(circle at 50% 45%, #3b4252 0%, #181b22 100%)';
-    const testImg = new Image();
-    testImg.onload = () => { bgLayer.style.backgroundImage = `url(./images/bg.jpg)`; };
-    testImg.src = './images/bg.jpg';
   });
 }
 

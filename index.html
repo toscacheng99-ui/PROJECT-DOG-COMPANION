@@ -21,11 +21,21 @@
       <span class="sub-tag">無聲陪伴中</span>
     </div>
     <div class="top-actions">
-      <label class="icon-btn" title="更換背景圖片">
-        🖼️ 背景
-        <input type="file" id="bg-upload" accept="image/*" hidden />
-      </label>
-      <button id="btn-reset-bg" class="icon-btn" title="恢復預設背景">↺</button>
+      <div class="bg-picker-wrap">
+        <button type="button" id="btn-bg-picker" class="icon-btn" title="切換環境背景">🖼️ 背景 ▾</button>
+        <div id="bg-popover" class="bg-popover hidden" role="menu">
+          <button type="button" class="bg-option" data-bg="./images/bg-livingroom.jpg">🛋️ 居家客廳</button>
+          <button type="button" class="bg-option" data-bg="./images/bg-balcony.jpg">🌿 陽光陽台</button>
+          <button type="button" class="bg-option" data-bg="./images/bg-greenhouse.jpg">🌸 蘭花溫室</button>
+          <button type="button" class="bg-option" data-bg="./images/bg-walkway.jpg">🚶 社區散步道</button>
+          <button type="button" class="bg-option" data-bg="dark">🌙 深色簡約</button>
+          <div class="bg-popover-divider"></div>
+          <label class="bg-option bg-upload-option">
+            📁 上傳自訂圖片
+            <input type="file" id="bg-upload" accept="image/*" hidden />
+          </label>
+        </div>
+      </div>
       <button id="btn-open-settings" class="icon-btn primary-btn">⚙️ 個性與 OS 設定</button>
     </div>
   </header>
