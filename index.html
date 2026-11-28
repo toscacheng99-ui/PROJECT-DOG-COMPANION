@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>黑拉不拉多無聲陪伴系統</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- 背景圖片層 -->
+  <div id="bg-layer"></div>
+
+  <!-- 3D 畫布 -->
+  <canvas id="dog-canvas"></canvas>
+
+  <!-- 頂部狀態與工具列 -->
+  <header class="top-bar">
+    <div class="dog-badge">
+      <span class="status-dot"></span>
+      <span id="display-dog-name">黑糖</span>
+      <span class="sub-tag">無聲陪伴中</span>
+    </div>
+    <div class="top-actions">
+      <label class="icon-btn" title="更換背景圖片">
+        🖼️ 背景
+        <input type="file" id="bg-upload" accept="image/*" hidden />
+      </label>
+      <button id="btn-reset-bg" class="icon-btn" title="恢復預設背景">↺</button>
+      <button id="btn-open-settings" class="icon-btn primary-btn">⚙️ 個性與 OS 設定</button>
+    </div>
+  </header>
+
+  <!-- OS 內心獨白氣泡 -->
+  <div id="os-bubble-container">
+    <div id="os-bubble" class="os-bubble">
+      <div class="os-label">💭 <span id="os-speaker-name">黑糖</span> 的內心 OS</div>
+      <div id="os-text">（開心地吐氣中⋯⋯）</div>
+    </div>
+  </div>
+
+  <!-- 使用者發送的訊息浮動氣泡 -->
+  <div id="user-bubble-container"></div>
+
+  <!-- 底部純文字輸入框（不會調用 API 回答） -->
+  <footer class="chat-footer">
+    <form id="chat-form" class="chat-bar">
+      <input
+        type="text"
+        id="chat-input"
+        placeholder="跟牠說說話吧（牠會專心聽，但不會回嘴喔）..."
+        autocomplete="off"
+      />
+      <button type="submit" id="btn-send">送出</button>
+    </form>
+  </footer>
+
+  <!-- 個性與 OS 設定抽屜 -->
+  <aside id="settings-drawer" class="drawer hidden">
+    <div class="drawer-header">
+      <h2>🐾 狗狗個性與 OS 設定</h2>
+      <button id="btn-close-settings" class="close-btn">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="field-group">
+        <label>狗狗名字</label>
+        <input type="text" id="set-name" />
+      </div>
+      <div class="field-group">
+        <label>對你的稱呼</label>
+        <input type="text" id="set-owner" placeholder="例如：主人、把拔" />
+      </div>
+      <div class="field-group">
+        <label>基本個性設定</label>
+        <textarea id="set-personality" rows="2"></textarea>
+      </div>
+      <div class="field-group">
+        <label>最想吃的零食</label>
+        <input type="text" id="set-food" />
+      </div>
+      <div class="field-group">
+        <label>心心念念的下一餐</label>
+        <input type="text" id="set-meal" />
+      </div>
+      <div class="field-group">
+        <label>最想做的事 / 撒嬌方式</label>
+        <input type="text" id="set-activity" />
+      </div>
+      <div class="field-group">
+        <label>待機內心 OS 台詞庫（每行一句，會自動帶入上方設定）</label>
+        <textarea id="set-idle-os" rows="6"></textarea>
+      </div>
+      <div class="field-group">
+        <label>聽到你說話時的內心 OS 反應（每行一句）</label>
+        <textarea id="set-react-os" rows="4"></textarea>
+      </div>
+    </div>
+    <div class="drawer-footer">
+      <button id="btn-reset-config" class="secondary-btn">恢復預設值</button>
+      <button id="btn-save-settings" class="save-btn">儲存設定</button>
+    </div>
+  </aside>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
