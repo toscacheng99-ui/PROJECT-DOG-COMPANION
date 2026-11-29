@@ -18,7 +18,7 @@
     <div class="dog-badge">
       <span class="status-dot"></span>
       <span id="display-dog-name">FILA</span>
-      <span class="sub-tag">無聲陪伴中</span>
+      <span id="display-model-tag" class="sub-tag">幼犬陪伴中</span>
     </div>
     <div class="top-actions">
       <div class="bg-picker-wrap">
@@ -54,6 +54,9 @@
   <!-- 底部互動動作列 + 純文字輸入框（不會調用 API 回答） -->
   <footer class="chat-footer">
     <div class="action-bar" aria-label="狗狗互動動作">
+      <button type="button" class="action-btn puppy-only" id="btn-stand-toggle" data-action="stand">🐾 站起來</button>
+      <button type="button" class="action-btn puppy-only" id="btn-walk" data-action="walk">🚶 散步</button>
+      <button type="button" class="action-btn puppy-only" id="btn-run" data-action="run">💨 奔跑</button>
       <button type="button" class="action-btn" data-action="spin">🔄 轉一圈</button>
       <button type="button" class="action-btn" id="btn-lie-toggle" data-action="lie">🛌 趴下</button>
       <button type="button" class="action-btn" data-action="sniff">👃 聞聞</button>
@@ -77,6 +80,13 @@
       <button id="btn-close-settings" class="close-btn">✕</button>
     </div>
     <div class="drawer-body">
+      <div class="field-group">
+        <label>🐶 FILA 外觀版本（可切換幼犬／成犬）</label>
+        <select id="set-model-mode">
+          <option value="puppy">🐾 幼犬版（坐姿＋站立／散步／奔跑動畫）</option>
+          <option value="adult">🦮 成犬版（五歲後熟齡坐姿）</option>
+        </select>
+      </div>
       <div class="field-group">
         <label>狗狗名字</label>
         <input type="text" id="set-name" />

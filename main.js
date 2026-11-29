@@ -4,7 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
-const STORAGE_KEY_CONFIG = 'dog_companion_config_v3';
+const STORAGE_KEY_CONFIG = 'dog_companion_config_v4';
 const STORAGE_KEY_BG = 'dog_companion_bg_v1';
 
 let defaultConfig = null;
@@ -39,6 +39,11 @@ const headState = {
 
 const actionState = {
   elapsed: 0,
+  modelMode: 'puppy',     // 'puppy' | 'adult'
+  puppyPose: 'sit',       // 'sit' | 'stand'
+  activeKey: null,
+  activeClipName: null,   // 'Walking' | 'Running' | null
+  clipUntil: 0,
   isLying: false,
   spinStart: -1,
   spinDuration: 1.15,
@@ -46,7 +51,9 @@ const actionState = {
   wiggleUntil: 0,
   happyTailUntil: 0,
   dogModel: null,
-  baseModelY: 0
+  baseModelY: 0,
+  activeEntry: null,
+  switchModelFn: null
 };
 
 // 建立霧面黑色細毛（短毛質感）共用的 GLSL 雜訊函式
@@ -268,9 +275,14 @@ async function initConfig() {
 
 function syncUIToConfig() {
   const p = currentConfig.dogProfile;
+  const mode = p.modelMode === 'adult' ? 'adult' : 'puppy';
+  actionState.modelMode = mode;
+
   document.getElementById('display-dog-name').textContent = p.name;
   document.getElementById('os-speaker-name').textContent = p.name;
+  document.getElementById('display-model-tag').textContent = mode === 'adult' ? '成犬陪伴中' : '幼犬陪伴中';
 
+  document.getElementById('set-model-mode').value = mode;
   document.getElementById('set-name').value = p.name;
   document.getElementById('set-owner').value = p.ownerCallName;
   document.getElementById('set-personality').value = p.personalityTraits;
@@ -280,6 +292,30 @@ function syncUIToConfig() {
   document.getElementById('set-activity').value = p.favoriteActivity;
   document.getElementById('set-idle-os').value = currentConfig.idleOsThoughts.join('\n');
   document.getElementById('set-react-os').value = currentConfig.userMessageReactionOs.join('\n');
+
+  updateActionButtonsUI();
+}
+
+function updateActionButtonsUI() {
+  const isPuppy = actionState.modelMode === 'puppy';
+  document.querySelectorAll('.puppy-only').forEach((el) => {
+    el.classList.toggle('hidden', !isPuppy);
+  });
+  const standBtn = document.getElementById('btn-stand-toggle');
+  if (standBtn) {
+    const isStanding = isPuppy && actionState.puppyPose === 'stand';
+    standBtn.classList.toggle('active', isStanding);
+    standBtn.textContent = isStanding ? '🪑 坐下' : '🐾 站起來';
+  }
+  const lieBtn = document.getElementById('btn-lie-toggle');
+  if (lieBtn) {
+    lieBtn.classList.toggle('active', actionState.isLying);
+    lieBtn.textContent = actionState.isLying ? '🪑 坐好' : '🛌 趴下';
+  }
+  const walkBtn = document.getElementById('btn-walk');
+  if (walkBtn) walkBtn.classList.toggle('active', actionState.activeClipName === 'Walking');
+  const runBtn = document.getElementById('btn-run');
+  if (runBtn) runBtn.classList.toggle('active', actionState.activeClipName === 'Running');
 }
 
 // 動態組裝符合設定欄位的 OS 台詞
@@ -341,30 +377,87 @@ function scheduleNextIdleOs() {
   }, delay);
 }
 
-function triggerDogAction(action) {
+function stopRiggedClip() {
+  actionState.activeClipName = null;
+  actionState.clipUntil = 0;
+  if (actionState.activeEntry?.mixer) {
+    actionState.activeEntry.mixer.stopAllAction();
+  }
+  updateActionButtonsUI();
+}
+
+async function triggerDogAction(action) {
   const p = currentConfig.dogProfile;
   const favFood = (p.favoriteFood || '零食').split('、')[0];
   const owner = p.ownerCallName || '主人';
   const t = actionState.elapsed;
 
-  if (action === 'spin') {
+  if (action === 'stand') {
+    if (actionState.modelMode !== 'puppy') return;
+    actionState.isLying = false;
+    stopRiggedClip();
+    actionState.puppyPose = actionState.puppyPose === 'stand' ? 'sit' : 'stand';
+    if (actionState.switchModelFn) {
+      await actionState.switchModelFn(actionState.puppyPose === 'stand' ? 'puppy-stand' : 'puppy-sit');
+    }
+    actionState.happyTailUntil = t + 2.2;
+    updateActionButtonsUI();
+    showOsBubble(
+      actionState.puppyPose === 'stand'
+        ? `（四隻小短腿撐起來站好）小 FILA 站起來囉！${owner}要給${favFood}了嗎？`
+        : `（乖乖坐回地板）還是坐著最省力了，軟爛萬歲～`
+    );
+  } else if (action === 'walk' || action === 'run') {
+    if (actionState.modelMode !== 'puppy') return;
+    const clipName = action === 'walk' ? 'Walking' : 'Running';
+    if (actionState.activeClipName === clipName) {
+      stopRiggedClip();
+      showOsBubble(`（呼哧呼哧停下來）好累喔，先原地喘氣休息一下！`);
+      return;
+    }
+    actionState.isLying = false;
+    actionState.puppyPose = 'stand';
+    if (actionState.activeKey !== 'puppy-stand' && actionState.switchModelFn) {
+      await actionState.switchModelFn('puppy-stand');
+    }
+    const entry = actionState.activeEntry;
+    if (entry?.mixer && entry.actions?.[clipName]) {
+      entry.mixer.stopAllAction();
+      const act = entry.actions[clipName];
+      act.reset().fadeIn(0.25).play();
+      actionState.activeClipName = clipName;
+      actionState.clipUntil = actionState.elapsed + 5.0;
+      actionState.happyTailUntil = actionState.elapsed + 5.5;
+    }
+    updateActionButtonsUI();
+    showOsBubble(
+      action === 'walk'
+        ? `（小短腿邁開散步模式）雖然我平常不愛走路，但陪${owner}散步一小段可以喔！`
+        : `（小短腿全力衝刺！）前面是不是有 JOYCE 拿著${favFood}在等我！？`
+    );
+  } else if (action === 'spin') {
     actionState.spinStart = t;
     actionState.happyTailUntil = t + 2.5;
     headState.targetYaw = 0;
     headState.targetRoll = 0.08;
     headState.focusUntil = t + 1.5;
     const msgs = [
-      `（開心地原地轉了一圈）準備好了！${owner}要帶我出去玩了嗎？`,
+      `（開心地原地轉了一圈）準備好了！${owner}要帶我去綠書店了嗎？`,
       `（轉圈圈＋搖搖身體）只要想到${favFood}，我就電力滿滿！`
     ];
     showOsBubble(msgs[Math.floor(Math.random() * msgs.length)]);
   } else if (action === 'lie') {
-    actionState.isLying = !actionState.isLying;
-    const btn = document.getElementById('btn-lie-toggle');
-    if (btn) {
-      btn.classList.toggle('active', actionState.isLying);
-      btn.textContent = actionState.isLying ? '🪑 坐好' : '🛌 趴下';
+    stopRiggedClip();
+    if (actionState.modelMode === 'puppy' && actionState.puppyPose === 'stand') {
+      actionState.puppyPose = 'sit';
+      if (actionState.switchModelFn) {
+        await actionState.switchModelFn('puppy-sit');
+      }
+      actionState.isLying = true;
+    } else {
+      actionState.isLying = !actionState.isLying;
     }
+    updateActionButtonsUI();
     if (actionState.isLying) {
       showOsBubble(`（把胸口壓低靠在前腳上趴好）先趴著休息一下，等${owner}叫我或開飯～`);
     } else {
@@ -407,7 +500,11 @@ function initUIEvents() {
   document.getElementById('btn-open-settings').addEventListener('click', () => drawer.classList.remove('hidden'));
   document.getElementById('btn-close-settings').addEventListener('click', () => drawer.classList.add('hidden'));
 
-  document.getElementById('btn-save-settings').addEventListener('click', () => {
+  document.getElementById('btn-save-settings').addEventListener('click', async () => {
+    const prevMode = actionState.modelMode;
+    const nextMode = document.getElementById('set-model-mode').value === 'adult' ? 'adult' : 'puppy';
+
+    currentConfig.dogProfile.modelMode = nextMode;
     currentConfig.dogProfile.name = document.getElementById('set-name').value.trim() || 'FILA';
     currentConfig.dogProfile.ownerCallName = document.getElementById('set-owner').value.trim() || '主人';
     currentConfig.dogProfile.personalityTraits = document.getElementById('set-personality').value.trim();
@@ -422,14 +519,34 @@ function initUIEvents() {
     idleShuffleQueue = [];
     syncUIToConfig();
     drawer.classList.add('hidden');
-    showOsBubble(`（開心地吐氣）${currentConfig.dogProfile.name}的新設定記住囉！`);
+
+    if (prevMode !== nextMode && actionState.switchModelFn) {
+      stopRiggedClip();
+      actionState.isLying = false;
+      actionState.puppyPose = 'sit';
+      updateActionButtonsUI();
+      await actionState.switchModelFn(nextMode === 'adult' ? 'adult-sit' : 'puppy-sit');
+      showOsBubble(
+        nextMode === 'adult'
+          ? `（切換成五歲後的熟齡版 FILA）還是那隻軟爛愛吃的我喔！`
+          : `（變回幼犬時期的小 FILA！）那時候剛在汐止長大，超可愛對吧～`
+      );
+    } else {
+      showOsBubble(`（開心地吐氣）${currentConfig.dogProfile.name}的新設定記住囉！`);
+    }
   });
 
-  document.getElementById('btn-reset-config').addEventListener('click', () => {
+  document.getElementById('btn-reset-config').addEventListener('click', async () => {
     localStorage.removeItem(STORAGE_KEY_CONFIG);
     currentConfig = structuredClone(defaultConfig);
     idleShuffleQueue = [];
+    stopRiggedClip();
+    actionState.isLying = false;
+    actionState.puppyPose = 'sit';
     syncUIToConfig();
+    if (actionState.switchModelFn) {
+      await actionState.switchModelFn(actionState.modelMode === 'adult' ? 'adult-sit' : 'puppy-sit');
+    }
   });
 
   // 純打字發送（不呼叫 API，狗狗只會專心看並跳無聲 OS）
@@ -479,14 +596,14 @@ function initThree() {
   pmremGenerator.dispose();
 
   const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 100);
-  camera.position.set(0, 1.32, 3.6);
+  camera.position.set(0, 1.24, 3.5);
 
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.enablePan = false;
   controls.minDistance = 1.6;
   controls.maxDistance = 5.5;
-  controls.target.set(-0.08, 0.94, 0);
+  controls.target.set(-0.04, 0.74, 0);
 
   // 針對霧面黑拉不拉多毛髮的柔和打光（避免塑膠反光，保留立體輪廓）
   const hemiLight = new THREE.HemisphereLight(0xfff5e6, 0x282d38, 1.35);
@@ -505,251 +622,375 @@ function initThree() {
   fillLight.position.set(-2, 1, 2.5);
   scene.add(fillLight);
 
-  // 載入黑拉不拉多 GLB（支援 Draco 壓縮）
+  // 載入與管理三個模型：幼犬坐姿（預設）、幼犬站姿動畫版、成犬坐姿
   const dracoLoader = new DRACOLoader();
   dracoLoader.setDecoderPath('./draco/gltf/');
   const loader = new GLTFLoader();
   loader.setDRACOLoader(dracoLoader);
-  loader.load(
-    './models/dog.glb',
-    (gltf) => {
-      const model = gltf.scene;
 
-      // 自動縮放與置中，讓腳掌穩穩貼在 Y = 0
-      const box = new THREE.Box3().setFromObject(model);
-      const size = box.getSize(new THREE.Vector3());
-      const maxDim = Math.max(size.x, size.y, size.z);
-      const scale = 1.55 / maxDim;
-      model.scale.setScalar(scale);
-      model.updateMatrixWorld(true);
+  const MODEL_DEFS = {
+    'puppy-sit': { path: './models/puppy-sit.glb', targetMaxDim: 1.45, isRigged: false, addExtraTail: false, shortenTongue: true, neckX: 0.105, neckZ: 0.14 },
+    'puppy-stand': { path: './models/puppy-stand.glb', targetMaxDim: 1.45, isRigged: true, addExtraTail: false, shortenTongue: false, neckX: 0.0, neckZ: 0.05 },
+    'adult-sit': { path: './models/dog.glb', targetMaxDim: 1.55, isRigged: false, addExtraTail: true, shortenTongue: false, neckX: 0.0, neckZ: 0.05 }
+  };
 
-      const scaledBox = new THREE.Box3().setFromObject(model);
-      const center = scaledBox.getCenter(new THREE.Vector3());
-      model.position.x -= center.x;
-      model.position.z -= center.z;
-      model.position.y -= scaledBox.min.y;
-      model.updateMatrixWorld(true);
+  const modelCache = {};
+  const modelPromises = {};
 
-      const finalBox = new THREE.Box3().setFromObject(model);
-      animUniforms.uMinY.value = finalBox.min.y;
-      animUniforms.uMaxY.value = finalBox.max.y;
-      animUniforms.uChestCenterZ.value = (finalBox.min.z + finalBox.max.z) * 0.5;
+  function applyMatteFurMaterial(material, { withVertexDeform, shortenTongue, neckX, neckZ, toWorld, toLocal }) {
+    material.metalness = 0.0;
+    material.roughness = 0.96;
+    material.envMapIntensity = 0.14;
+    if (material.normalScale) {
+      material.normalScale.set(0.32, 0.32);
+    }
 
-      // 注入自訂 Shader：
-      // 1) 霧面黑色細毛微粒與去反光處理（保留粉紅舌頭與眼睛自然質感）
-      // 2) 世界座標「胸腔不規則哈哈哈喘氣」與「頸部平滑左右轉頭/歪頭」
-      model.traverse((child) => {
-        if (child.isMesh && child.material) {
-          // 關閉金屬度並拉高粗糙度，消除塑膠/油亮反光
-          child.material.metalness = 0.0;
-          child.material.roughness = 0.96;
-          child.material.envMapIntensity = 0.14;
-          if (child.material.normalScale) {
-            child.material.normalScale.set(0.32, 0.32);
-          }
-
-          const toWorld = child.matrixWorld.clone();
-          const toLocal = toWorld.clone().invert();
-
-          child.material.onBeforeCompile = (shader) => {
-            shader.uniforms.uTime = animUniforms.uTime;
-            shader.uniforms.uPantIntensity = animUniforms.uPantIntensity;
-            shader.uniforms.uHeadYaw = animUniforms.uHeadYaw;
-            shader.uniforms.uHeadPitch = animUniforms.uHeadPitch;
-            shader.uniforms.uHeadRoll = animUniforms.uHeadRoll;
-            shader.uniforms.uLieFactor = animUniforms.uLieFactor;
-            shader.uniforms.uWiggle = animUniforms.uWiggle;
-            shader.uniforms.uMinY = animUniforms.uMinY;
-            shader.uniforms.uMaxY = animUniforms.uMaxY;
-            shader.uniforms.uToWorld = { value: toWorld };
-            shader.uniforms.uToLocal = { value: toLocal };
-
-            shader.vertexShader = `
-              uniform float uTime;
-              uniform float uPantIntensity;
-              uniform float uHeadYaw;
-              uniform float uHeadPitch;
-              uniform float uHeadRoll;
-              uniform float uLieFactor;
-              uniform float uWiggle;
-              uniform float uMinY;
-              uniform float uMaxY;
-              uniform mat4 uToWorld;
-              uniform mat4 uToLocal;
-              varying vec3 vFurWorldPos;
-            ` + shader.vertexShader;
-
-            shader.vertexShader = shader.vertexShader.replace(
-              '#include <begin_vertex>',
-              `
-              #include <begin_vertex>
-              vec3 worldPos = (uToWorld * vec4(transformed, 1.0)).xyz;
-              vFurWorldPos = worldPos;
-              float hNorm = clamp((worldPos.y - uMinY) / max(uMaxY - uMinY, 0.001), 0.0, 1.0);
-
-              // 1. 溫和自然的雙頻率喘氣呼吸（和緩喘氣節奏＋平順換氣起伏）
-              float fastPant = sin(uTime * 9.5) * 0.55 + sin(uTime * 4.8) * 0.25;
-              float slowBreath = sin(uTime * 1.6) * 0.45 + sin(uTime * 0.7) * 0.25;
-              float breathWave = (fastPant * (0.7 + 0.3 * sin(uTime * 1.1)) + slowBreath) * uPantIntensity;
-
-              // 權重集中在胸腹與肩膀 (hNorm 0.25 ~ 0.78)，腳掌底部 (hNorm < 0.12) 保持貼地不動
-              float chestWeight = smoothstep(0.12, 0.45, hNorm) * (1.0 - smoothstep(0.68, 0.92, hNorm));
-              float upperLiftWeight = smoothstep(0.10, 0.85, hNorm);
-
-              worldPos.xz *= (1.0 + breathWave * 0.012 * chestWeight);
-              worldPos.y += breathWave * 0.007 * upperLiftWeight;
-
-              // 2. 開心撒嬌左右搖擺與微前傾
-              if (uWiggle > 0.001) {
-                float swayWeight = smoothstep(0.12, 0.78, hNorm);
-                worldPos.x += sin(uTime * 11.5) * 0.045 * uWiggle * swayWeight;
-                worldPos.z += 0.045 * uWiggle * swayWeight;
-              }
-
-              // 3. 近似伏低趴下休息（腳掌貼地不動，上半身順勢壓低微前傾）
-              if (uLieFactor > 0.001) {
-                float lieBodyWeight = smoothstep(0.08, 0.72, hNorm);
-                float lieForwardWeight = smoothstep(0.16, 0.76, hNorm);
-                worldPos.y = mix(worldPos.y, worldPos.y * 0.62, uLieFactor * 0.72 * lieBodyWeight);
-                worldPos.z += 0.15 * uLieFactor * lieForwardWeight;
-              }
-
-              // 4. 頸部與頭部平滑低頭、左右轉頭與微歪頭 (hNorm > 0.56 逐漸過渡到頭部)
-              float headWeight = smoothstep(0.56, 0.76, hNorm);
-              if (headWeight > 0.001) {
-                float neckY = mix(uMinY, uMaxY, 0.62) * (1.0 - 0.24 * uLieFactor);
-                float neckZ = 0.05 + 0.11 * uLieFactor;
-                vec3 pivot = vec3(0.0, neckY, neckZ);
-                vec3 p = worldPos - pivot;
-
-                // X 軸低頭/仰頭 (Pitch)
-                float pitch = uHeadPitch * headWeight;
-                float cp = cos(pitch);
-                float sp = sin(pitch);
-                p.yz = mat2(cp, -sp, sp, cp) * p.yz;
-
-                // Z 軸歪頭 (Roll)
-                float r = uHeadRoll * headWeight;
-                float cr = cos(r);
-                float sr = sin(r);
-                p.xy = mat2(cr, -sr, sr, cr) * p.xy;
-
-                // Y 軸左右轉頭 (Yaw)
-                float yAng = uHeadYaw * headWeight;
-                float cy = cos(yAng);
-                float sy = sin(yAng);
-                p.xz = mat2(cy, sy, -sy, cy) * p.xz;
-
-                worldPos = p + pivot;
-              }
-
-              transformed = (uToLocal * vec4(worldPos, 1.0)).xyz;
-              `
-            );
-
-            shader.fragmentShader = `
-              varying vec3 vFurWorldPos;
-              ${FUR_NOISE_GLSL}
-            ` + shader.fragmentShader;
-
-            shader.fragmentShader = shader.fragmentShader.replace(
-              '#include <map_fragment>',
-              `
-              #include <map_fragment>
-              float furGrain = sampleFineFur(vFurWorldPos);
-              // 區分粉紅舌頭與毛髮，讓黑色短細毛呈霧面柔和質感
-              float isTongue = smoothstep(0.06, 0.16, diffuseColor.r - max(diffuseColor.g, diffuseColor.b));
-              float isBrightWhisker = smoothstep(0.14, 0.30, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
-              float furShade = 0.80 + furGrain * 0.24;
-              diffuseColor.rgb *= mix(furShade, 1.0, max(isTongue, isBrightWhisker * 0.45));
-              `
-            );
-
-            shader.fragmentShader = shader.fragmentShader.replace(
-              '#include <roughnessmap_fragment>',
-              `
-              #include <roughnessmap_fragment>
-              float isTongueR = smoothstep(0.06, 0.16, diffuseColor.r - max(diffuseColor.g, diffuseColor.b));
-              float furRough = clamp(0.93 + sampleFineFur(vFurWorldPos) * 0.06, 0.88, 0.99);
-              roughnessFactor = mix(furRough, 0.42, isTongueR);
-              `
-            );
-          };
-        }
-      });
-
-      // 建立長長的黑色細毛拉不拉多水獺尾（會隨心情自然擺動）
-      const tailGeom = createLongLabradorTailGeometry();
-      const tailMat = new THREE.MeshStandardMaterial({
-        color: 0x16181d,
-        roughness: 0.95,
-        metalness: 0.0,
-        envMapIntensity: 0.14
-      });
-      tailMat.onBeforeCompile = (shader) => {
+    material.onBeforeCompile = (shader) => {
+      if (withVertexDeform) {
         shader.uniforms.uTime = animUniforms.uTime;
-        shader.uniforms.uTailWagAmp = animUniforms.uTailWagAmp;
-        shader.uniforms.uTailWagSpeed = animUniforms.uTailWagSpeed;
+        shader.uniforms.uPantIntensity = animUniforms.uPantIntensity;
+        shader.uniforms.uHeadYaw = animUniforms.uHeadYaw;
+        shader.uniforms.uHeadPitch = animUniforms.uHeadPitch;
+        shader.uniforms.uHeadRoll = animUniforms.uHeadRoll;
+        shader.uniforms.uLieFactor = animUniforms.uLieFactor;
+        shader.uniforms.uWiggle = animUniforms.uWiggle;
+        shader.uniforms.uMinY = animUniforms.uMinY;
+        shader.uniforms.uMaxY = animUniforms.uMaxY;
+        shader.uniforms.uToWorld = { value: toWorld };
+        shader.uniforms.uToLocal = { value: toLocal };
+        shader.uniforms.uShortenTongue = { value: shortenTongue ? 1.0 : 0.0 };
+        shader.uniforms.uNeckX = { value: neckX || 0.0 };
+        shader.uniforms.uNeckZ = { value: neckZ || 0.05 };
+        shader.uniforms.uBaseMap = { value: material.map || null };
+
         shader.vertexShader = `
           uniform float uTime;
-          uniform float uTailWagAmp;
-          uniform float uTailWagSpeed;
-          varying vec3 vTailWorldPos;
+          uniform float uPantIntensity;
+          uniform float uHeadYaw;
+          uniform float uHeadPitch;
+          uniform float uHeadRoll;
+          uniform float uLieFactor;
+          uniform float uWiggle;
+          uniform float uMinY;
+          uniform float uMaxY;
+          uniform mat4 uToWorld;
+          uniform mat4 uToLocal;
+          uniform float uShortenTongue;
+          uniform float uNeckX;
+          uniform float uNeckZ;
+          uniform sampler2D uBaseMap;
+          varying vec3 vFurWorldPos;
         ` + shader.vertexShader;
+
         shader.vertexShader = shader.vertexShader.replace(
           '#include <begin_vertex>',
           `
           #include <begin_vertex>
-          vTailWorldPos = transformed;
-          float wagWeight = smoothstep(0.06, 0.95, uv.y);
-          float wagAngle = sin(uTime * uTailWagSpeed - uv.y * 2.1) * uTailWagAmp * wagWeight;
-          vec3 tailPivot = vec3(0.0, 0.075, -0.50);
-          vec3 tp = transformed - tailPivot;
-          float cw = cos(wagAngle);
-          float sw = sin(wagAngle);
-          tp.xz = mat2(cw, sw, -sw, cw) * tp.xz;
-          tp.y += abs(sin(uTime * uTailWagSpeed)) * 0.018 * wagWeight * (uTailWagAmp / 0.25);
-          transformed = tp + tailPivot;
-          transformed.y = max(transformed.y, 0.004);
-          `
-        );
-        shader.fragmentShader = `
-          varying vec3 vTailWorldPos;
-          ${FUR_NOISE_GLSL}
-        ` + shader.fragmentShader;
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <color_fragment>',
-          `
-          #include <color_fragment>
-          float tg = sampleFineFur(vTailWorldPos);
-          diffuseColor.rgb *= (0.92 + tg * 0.28);
-          `
-        );
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <roughnessmap_fragment>',
-          `
-          #include <roughnessmap_fragment>
-          roughnessFactor = clamp(0.94 + sampleFineFur(vTailWorldPos) * 0.05, 0.89, 0.99);
-          `
-        );
-      };
-      const tailMesh = new THREE.Mesh(tailGeom, tailMat);
+          vec3 worldPos = (uToWorld * vec4(transformed, 1.0)).xyz;
+          vFurWorldPos = worldPos;
+          float hNorm = clamp((worldPos.y - uMinY) / max(uMaxY - uMinY, 0.001), 0.0, 1.0);
 
-      const dogRoot = new THREE.Group();
-      dogRoot.add(model);
-      dogRoot.add(tailMesh);
+          // 偵測幼犬坐姿過長舌頭並將其往上收短（只留一點點垂在嘴巴外）
+          float isPinkTongue = 0.0;
+          #ifdef USE_MAP
+            if (uShortenTongue > 0.5) {
+              vec4 baseTex = texture2D(uBaseMap, vMapUv);
+              isPinkTongue = smoothstep(0.05, 0.14, baseTex.r - max(baseTex.g, baseTex.b));
+            }
+          #endif
+          float inHangingTongueZone = uShortenTongue * smoothstep(0.33, 0.40, worldPos.z) * smoothstep(0.49, 0.54, hNorm) * (1.0 - smoothstep(0.64, 0.69, hNorm));
+          float tongueWeight = max(isPinkTongue, inHangingTongueZone);
 
-      actionState.dogModel = dogRoot;
-      actionState.baseModelY = dogRoot.position.y;
-      scene.add(dogRoot);
-      showOsBubble(`（搖晃著長尾巴，開心地哈啊哈啊吐氣）${currentConfig.dogProfile.ownerCallName}來陪我了！`);
-    },
-    undefined,
-    (err) => {
-      console.error('載入 dog.glb 失敗，請確認 public/models/dog.glb 存在：', err);
-      showOsBubble('⚠️ 找不到 public/models/dog.glb，請將黑拉不拉多模型放入該資料夾！');
+          if (uShortenTongue > 0.5 && tongueWeight > 0.01) {
+            float mouthAnchorY = mix(uMinY, uMaxY, 0.66);
+            if (worldPos.y < mouthAnchorY) {
+              float dy = mouthAnchorY - worldPos.y;
+              worldPos.y += dy * 0.68 * tongueWeight;
+              worldPos.z -= dy * 0.22 * tongueWeight;
+              // 舌尖微往內收，讓輪廓自然圓潤
+              worldPos.x = mix(worldPos.x, uNeckX, 0.14 * tongueWeight * smoothstep(0.02, 0.14, dy));
+            }
+          }
+
+          // 重新計算調整後高度比例
+          float hNormAdj = clamp((worldPos.y - uMinY) / max(uMaxY - uMinY, 0.001), 0.0, 1.0);
+
+          // 1. 溫和自然的雙頻率喘氣呼吸（和緩喘氣節奏＋平順換氣起伏）
+          float fastPant = sin(uTime * 9.5) * 0.55 + sin(uTime * 4.8) * 0.25;
+          float slowBreath = sin(uTime * 1.6) * 0.45 + sin(uTime * 0.7) * 0.25;
+          float breathWave = (fastPant * (0.7 + 0.3 * sin(uTime * 1.1)) + slowBreath) * uPantIntensity;
+
+          float chestWeight = smoothstep(0.12, 0.45, hNormAdj) * (1.0 - smoothstep(0.68, 0.92, hNormAdj));
+          float upperLiftWeight = smoothstep(0.10, 0.85, hNormAdj);
+
+          worldPos.xz *= (1.0 + breathWave * 0.012 * chestWeight);
+          worldPos.y += breathWave * 0.007 * upperLiftWeight;
+
+          // 2. 開心撒嬌左右搖擺與微前傾
+          if (uWiggle > 0.001) {
+            float swayWeight = smoothstep(0.12, 0.78, hNormAdj);
+            worldPos.x += sin(uTime * 11.5) * 0.045 * uWiggle * swayWeight;
+            worldPos.z += 0.045 * uWiggle * swayWeight;
+          }
+
+          // 3. 近似伏低趴下休息（腳掌貼地不動，上半身順勢壓低微前傾）
+          if (uLieFactor > 0.001) {
+            float lieBodyWeight = smoothstep(0.08, 0.72, hNormAdj);
+            float lieForwardWeight = smoothstep(0.16, 0.76, hNormAdj);
+            worldPos.y = mix(worldPos.y, worldPos.y * 0.62, uLieFactor * 0.72 * lieBodyWeight);
+            worldPos.z += 0.15 * uLieFactor * lieForwardWeight;
+          }
+
+          // 4. 頸部與頭部平滑低頭、左右轉頭與微歪頭（確保下巴與舌頭 100% 隨頭一起轉動不拉扯）
+          float forwardJaw = uShortenTongue * smoothstep(0.28, 0.38, worldPos.z) * smoothstep(0.48, 0.56, hNormAdj);
+          float headWeight = max(smoothstep(0.57, 0.74, hNormAdj), max(forwardJaw, tongueWeight));
+          if (headWeight > 0.001) {
+            float neckY = mix(uMinY, uMaxY, 0.62) * (1.0 - 0.24 * uLieFactor);
+            float neckZ = uNeckZ + 0.11 * uLieFactor;
+            vec3 pivot = vec3(uNeckX, neckY, neckZ);
+            vec3 p = worldPos - pivot;
+
+            float pitch = uHeadPitch * headWeight;
+            float cp = cos(pitch);
+            float sp = sin(pitch);
+            p.yz = mat2(cp, -sp, sp, cp) * p.yz;
+
+            float r = uHeadRoll * headWeight;
+            float cr = cos(r);
+            float sr = sin(r);
+            p.xy = mat2(cr, -sr, sr, cr) * p.xy;
+
+            float yAng = uHeadYaw * headWeight;
+            float cy = cos(yAng);
+            float sy = sin(yAng);
+            p.xz = mat2(cy, sy, -sy, cy) * p.xz;
+
+            worldPos = p + pivot;
+          }
+
+          transformed = (uToLocal * vec4(worldPos, 1.0)).xyz;
+          `
+        );
+      } else {
+        // 骨骼模型：僅傳遞細毛雜訊座標，變形交由 Skeleton & AnimationMixer 處理
+        shader.vertexShader = `varying vec3 vFurWorldPos;\n` + shader.vertexShader;
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `
+          #include <begin_vertex>
+          vFurWorldPos = position * 0.76;
+          `
+        );
+      }
+
+      shader.fragmentShader = `
+        varying vec3 vFurWorldPos;
+        ${FUR_NOISE_GLSL}
+      ` + shader.fragmentShader;
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+        #include <map_fragment>
+        float furGrain = sampleFineFur(vFurWorldPos);
+        float isTongue = smoothstep(0.06, 0.16, diffuseColor.r - max(diffuseColor.g, diffuseColor.b));
+        float isBrightWhisker = smoothstep(0.14, 0.30, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
+        float furShade = 0.80 + furGrain * 0.24;
+        diffuseColor.rgb *= mix(furShade, 1.0, max(isTongue, isBrightWhisker * 0.45));
+        `
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `
+        #include <roughnessmap_fragment>
+        float isTongueR = smoothstep(0.06, 0.16, diffuseColor.r - max(diffuseColor.g, diffuseColor.b));
+        float furRough = clamp(0.93 + sampleFineFur(vFurWorldPos) * 0.06, 0.88, 0.99);
+        roughnessFactor = mix(furRough, 0.42, isTongueR);
+        `
+      );
+    };
+  }
+
+  function loadModelEntry(key) {
+    if (modelCache[key]) return Promise.resolve(modelCache[key]);
+    if (modelPromises[key]) return modelPromises[key];
+
+    const def = MODEL_DEFS[key];
+    modelPromises[key] = new Promise((resolve, reject) => {
+      loader.load(
+        def.path,
+        (gltf) => {
+          const model = gltf.scene;
+
+          const box = new THREE.Box3().setFromObject(model);
+          const size = box.getSize(new THREE.Vector3());
+          const maxDim = Math.max(size.x, size.y, size.z);
+          const scale = def.targetMaxDim / maxDim;
+          model.scale.setScalar(scale);
+          model.updateMatrixWorld(true);
+
+          const scaledBox = new THREE.Box3().setFromObject(model);
+          const center = scaledBox.getCenter(new THREE.Vector3());
+          model.position.x -= center.x;
+          model.position.z -= center.z;
+          model.position.y -= scaledBox.min.y;
+          model.updateMatrixWorld(true);
+
+          const finalBox = new THREE.Box3().setFromObject(model);
+          const minY = finalBox.min.y;
+          const maxY = finalBox.max.y;
+
+          const bones = {};
+          model.traverse((child) => {
+            if (child.isBone) {
+              child.userData.restQuat = child.quaternion.clone();
+              child.userData.restScale = child.scale.clone();
+              bones[child.name] = child;
+            }
+            if (child.isMesh && child.material) {
+              const toWorld = child.matrixWorld.clone();
+              const toLocal = toWorld.clone().invert();
+              applyMatteFurMaterial(child.material, {
+                withVertexDeform: !def.isRigged,
+                shortenTongue: def.shortenTongue,
+                neckX: def.neckX,
+                neckZ: def.neckZ,
+                toWorld,
+                toLocal
+              });
+            }
+          });
+
+          const dogRoot = new THREE.Group();
+          dogRoot.add(model);
+
+          if (def.addExtraTail) {
+            const tailGeom = createLongLabradorTailGeometry();
+            const tailMat = new THREE.MeshStandardMaterial({
+              color: 0x16181d,
+              roughness: 0.95,
+              metalness: 0.0,
+              envMapIntensity: 0.14
+            });
+            tailMat.onBeforeCompile = (shader) => {
+              shader.uniforms.uTime = animUniforms.uTime;
+              shader.uniforms.uTailWagAmp = animUniforms.uTailWagAmp;
+              shader.uniforms.uTailWagSpeed = animUniforms.uTailWagSpeed;
+              shader.vertexShader = `
+                uniform float uTime;
+                uniform float uTailWagAmp;
+                uniform float uTailWagSpeed;
+                varying vec3 vTailWorldPos;
+              ` + shader.vertexShader;
+              shader.vertexShader = shader.vertexShader.replace(
+                '#include <begin_vertex>',
+                `
+                #include <begin_vertex>
+                vTailWorldPos = transformed;
+                float wagWeight = smoothstep(0.06, 0.95, uv.y);
+                float wagAngle = sin(uTime * uTailWagSpeed - uv.y * 2.1) * uTailWagAmp * wagWeight;
+                vec3 tailPivot = vec3(0.0, 0.075, -0.50);
+                vec3 tp = transformed - tailPivot;
+                float cw = cos(wagAngle);
+                float sw = sin(wagAngle);
+                tp.xz = mat2(cw, sw, -sw, cw) * tp.xz;
+                tp.y += abs(sin(uTime * uTailWagSpeed)) * 0.018 * wagWeight * (uTailWagAmp / 0.25);
+                transformed = tp + tailPivot;
+                transformed.y = max(transformed.y, 0.004);
+                `
+              );
+              shader.fragmentShader = `
+                varying vec3 vTailWorldPos;
+                ${FUR_NOISE_GLSL}
+              ` + shader.fragmentShader;
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <color_fragment>',
+                `
+                #include <color_fragment>
+                float tg = sampleFineFur(vTailWorldPos);
+                diffuseColor.rgb *= (0.92 + tg * 0.28);
+                `
+              );
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <roughnessmap_fragment>',
+                `
+                #include <roughnessmap_fragment>
+                roughnessFactor = clamp(0.94 + sampleFineFur(vTailWorldPos) * 0.05, 0.89, 0.99);
+                `
+              );
+            };
+            dogRoot.add(new THREE.Mesh(tailGeom, tailMat));
+          }
+
+          let mixer = null;
+          const actions = {};
+          if (def.isRigged && gltf.animations?.length) {
+            mixer = new THREE.AnimationMixer(model);
+            gltf.animations.forEach((clip) => {
+              actions[clip.name] = mixer.clipAction(clip);
+            });
+          }
+
+          const entry = { key, root: dogRoot, minY, maxY, isRigged: def.isRigged, mixer, actions, bones };
+          modelCache[key] = entry;
+          resolve(entry);
+        },
+        undefined,
+        (err) => reject(err)
+      );
+    });
+    return modelPromises[key];
+  }
+
+  async function switchActiveModel(key) {
+    try {
+      const entry = await loadModelEntry(key);
+      if (actionState.dogModel && actionState.dogModel !== entry.root) {
+        scene.remove(actionState.dogModel);
+      }
+      animUniforms.uMinY.value = entry.minY;
+      animUniforms.uMaxY.value = entry.maxY;
+      entry.root.rotation.set(0, 0, 0);
+      entry.root.position.set(0, 0, 0);
+
+      actionState.activeKey = key;
+      actionState.activeEntry = entry;
+      actionState.dogModel = entry.root;
+      actionState.baseModelY = entry.root.position.y;
+      if (!scene.children.includes(entry.root)) {
+        scene.add(entry.root);
+      }
+      if (key === 'adult-sit') {
+        controls.target.set(-0.08, 0.92, 0);
+      } else {
+        controls.target.set(-0.02, 0.68, 0);
+      }
+      return entry;
+    } catch (err) {
+      console.error(`載入模型 ${key} 失敗：`, err);
+      showOsBubble(`⚠️ 找不到模型檔 ${MODEL_DEFS[key].path}`);
+      return null;
     }
-  );
+  }
+
+  actionState.switchModelFn = switchActiveModel;
+
+  const initialKey = actionState.modelMode === 'adult' ? 'adult-sit' : 'puppy-sit';
+  switchActiveModel(initialKey).then((entry) => {
+    if (entry) {
+      const owner = currentConfig.dogProfile.ownerCallName || '主人';
+      showOsBubble(
+        actionState.modelMode === 'adult'
+          ? `（搖晃著長尾巴，開心地哈啊哈啊吐氣）${owner}來陪我了！`
+          : `（小 FILA 晃晃小腦袋，哈啊哈啊吐氣）${owner}來陪我了！`
+      );
+      // 預載幼犬站姿動畫版，讓點擊站起來／散步／奔跑時可瞬間切換
+      if (actionState.modelMode === 'puppy') {
+        setTimeout(() => { loadModelEntry('puppy-stand').catch(() => {}); }, 1200);
+      }
+    }
+  });
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -758,9 +999,12 @@ function initThree() {
   });
 
   const clock = new THREE.Clock();
+  let elapsed = 0;
   function animate() {
     requestAnimationFrame(animate);
-    const t = clock.getElapsedTime();
+    const dt = Math.min(clock.getDelta(), 0.05);
+    elapsed += dt;
+    const t = elapsed;
     actionState.elapsed = t;
     animUniforms.uTime.value = t;
 
@@ -774,15 +1018,12 @@ function initThree() {
       if (t > headState.focusUntil && t > headState.nextSwitchTime) {
         const r = Math.random();
         if (r < 0.35) {
-          // 左轉頭 (+12° ~ +24°)
           headState.targetYaw = (12 + Math.random() * 12) * (Math.PI / 180);
           headState.targetRoll = (Math.random() - 0.5) * 0.1;
         } else if (r < 0.70) {
-          // 右轉頭 (-12° ~ -24°)
           headState.targetYaw = -(12 + Math.random() * 12) * (Math.PI / 180);
           headState.targetRoll = (Math.random() - 0.5) * 0.1;
         } else {
-          // 看向正面 + 好奇微歪頭
           headState.targetYaw = (Math.random() - 0.5) * 0.08;
           headState.targetRoll = (Math.random() > 0.5 ? 1 : -1) * (0.06 + Math.random() * 0.07);
         }
@@ -807,10 +1048,12 @@ function initThree() {
     // 撒嬌、趴下、喘氣與尾巴擺動頻率過渡
     const targetLie = actionState.isLying ? 1.0 : 0.0;
     const targetWiggle = t < actionState.wiggleUntil ? 1.0 : 0.0;
-    const isExcited = t < actionState.wiggleUntil || actionState.spinStart >= 0 || t < actionState.happyTailUntil;
-    const targetPant = (t < actionState.wiggleUntil || actionState.spinStart >= 0) ? 1.45 : (actionState.isLying ? 0.55 : 1.0);
-    const targetTailAmp = isExcited ? 0.24 : (actionState.isLying ? 0.04 : 0.09);
-    const targetTailSpeed = isExcited ? 8.5 : (actionState.isLying ? 1.6 : 2.6);
+    const isExcited = t < actionState.wiggleUntil || actionState.spinStart >= 0 || t < actionState.happyTailUntil || !!actionState.activeClipName;
+    const targetPant = (t < actionState.wiggleUntil || actionState.spinStart >= 0 || !!actionState.activeClipName)
+      ? 1.45
+      : (actionState.isLying ? 0.55 : 1.0);
+    const targetTailAmp = isExcited ? 0.24 : (actionState.isLying ? 0.04 : 0.10);
+    const targetTailSpeed = isExcited ? 8.5 : (actionState.isLying ? 1.6 : 2.8);
 
     // 平滑阻尼插值
     animUniforms.uHeadYaw.value = THREE.MathUtils.lerp(animUniforms.uHeadYaw.value, headState.targetYaw, 0.06);
@@ -821,6 +1064,57 @@ function initThree() {
     animUniforms.uPantIntensity.value = THREE.MathUtils.lerp(animUniforms.uPantIntensity.value, targetPant, 0.06);
     animUniforms.uTailWagAmp.value = THREE.MathUtils.lerp(animUniforms.uTailWagAmp.value, targetTailAmp, 0.06);
     animUniforms.uTailWagSpeed.value = THREE.MathUtils.lerp(animUniforms.uTailWagSpeed.value, targetTailSpeed, 0.06);
+
+    // 處理幼犬站姿骨骼動畫（Walking/Running 或 待機呼吸/張嘴喘氣/轉頭/搖尾）
+    const active = actionState.activeEntry;
+    if (active?.isRigged) {
+      if (actionState.activeClipName) {
+        if (t >= actionState.clipUntil) {
+          stopRiggedClip();
+        } else if (active.mixer) {
+          active.mixer.update(dt);
+        }
+      } else {
+        const b = active.bones;
+        const resetBone = (bone) => {
+          if (bone?.userData.restQuat) bone.quaternion.copy(bone.userData.restQuat);
+        };
+        ['neck1', 'head', 'jaw', 'tail1', 'tail2', 'tail3', 'tail4', 'tail_05', 'hips'].forEach((n) => resetBone(b[n]));
+
+        const breath = (Math.sin(t * 9.5) * 0.45 + Math.sin(t * 1.6) * 0.45) * animUniforms.uPantIntensity.value;
+        if (b.chest?.userData.restScale) {
+          b.chest.scale.set(
+            b.chest.userData.restScale.x * (1 + breath * 0.014),
+            b.chest.userData.restScale.y * (1 + breath * 0.014),
+            b.chest.userData.restScale.z
+          );
+        }
+        if (b.neck1) {
+          b.neck1.rotateY(animUniforms.uHeadYaw.value * 0.45);
+          b.neck1.rotateX(animUniforms.uHeadPitch.value * 0.45);
+          b.neck1.rotateZ(animUniforms.uHeadRoll.value * 0.35);
+        }
+        if (b.head) {
+          b.head.rotateY(animUniforms.uHeadYaw.value * 0.55);
+          b.head.rotateX(animUniforms.uHeadPitch.value * 0.55);
+          b.head.rotateZ(animUniforms.uHeadRoll.value * 0.65);
+        }
+        if (b.jaw) {
+          const pantOpen = Math.max(0, Math.sin(t * 9.5)) * 0.09 * animUniforms.uPantIntensity.value;
+          b.jaw.rotateX(pantOpen);
+        }
+        if (b.hips && animUniforms.uWiggle.value > 0.01) {
+          b.hips.rotateY(Math.sin(t * 11.5) * 0.09 * animUniforms.uWiggle.value);
+        }
+        const wagAmp = animUniforms.uTailWagAmp.value;
+        const wagSpeed = animUniforms.uTailWagSpeed.value;
+        ['tail1', 'tail2', 'tail3', 'tail4'].forEach((tn, idx) => {
+          if (b[tn]) {
+            b[tn].rotateZ(Math.sin(t * wagSpeed - idx * 0.45) * wagAmp * 0.45);
+          }
+        });
+      }
+    }
 
     controls.update();
     renderer.render(scene, camera);
