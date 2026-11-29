@@ -4,7 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
-const STORAGE_KEY_CONFIG = 'dog_companion_config_v1';
+const STORAGE_KEY_CONFIG = 'dog_companion_config_v2';
 const STORAGE_KEY_BG = 'dog_companion_bg_v1';
 
 let defaultConfig = null;
@@ -261,6 +261,7 @@ function syncUIToConfig() {
   document.getElementById('set-name').value = p.name;
   document.getElementById('set-owner').value = p.ownerCallName;
   document.getElementById('set-personality').value = p.personalityTraits;
+  document.getElementById('set-backstory').value = p.backgroundStory || '';
   document.getElementById('set-food').value = p.favoriteFood;
   document.getElementById('set-meal').value = p.nextMealTime;
   document.getElementById('set-activity').value = p.favoriteActivity;
@@ -387,6 +388,7 @@ function initUIEvents() {
     currentConfig.dogProfile.name = document.getElementById('set-name').value.trim() || 'FILA';
     currentConfig.dogProfile.ownerCallName = document.getElementById('set-owner').value.trim() || '主人';
     currentConfig.dogProfile.personalityTraits = document.getElementById('set-personality').value.trim();
+    currentConfig.dogProfile.backgroundStory = document.getElementById('set-backstory').value.trim();
     currentConfig.dogProfile.favoriteFood = document.getElementById('set-food').value.trim();
     currentConfig.dogProfile.nextMealTime = document.getElementById('set-meal').value.trim();
     currentConfig.dogProfile.favoriteActivity = document.getElementById('set-activity').value.trim();
