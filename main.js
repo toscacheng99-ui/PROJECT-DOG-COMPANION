@@ -4,11 +4,13 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
-const STORAGE_KEY_CONFIG = 'dog_companion_config_v2';
+const STORAGE_KEY_CONFIG = 'dog_companion_config_v3';
 const STORAGE_KEY_BG = 'dog_companion_bg_v1';
 
 let defaultConfig = null;
 let currentConfig = null;
+let os1000Thoughts = [];
+let idleShuffleQueue = [];
 
 // Shader uniforms for procedural animation (works on unrigged Meshy GLB)
 const animUniforms = {
@@ -244,10 +246,21 @@ function initBackground() {
   });
 }
 
-// 載入與渲染設定
+// 載入與渲染設定及 1000 條 FILA 內心 OS 庫
 async function initConfig() {
-  const res = await fetch('./config.json');
-  defaultConfig = await res.json();
+  const [cfgRes, osRes] = await Promise.all([
+    fetch('./config.json'),
+    fetch('./os-1000.json').catch(() => null)
+  ]);
+  defaultConfig = await cfgRes.json();
+  if (osRes && osRes.ok) {
+    try {
+      const loaded = await osRes.json();
+      if (Array.isArray(loaded)) os1000Thoughts = loaded;
+    } catch (err) {
+      console.warn('載入 os-1000.json 失敗，改用預設台詞庫：', err);
+    }
+  }
   const saved = localStorage.getItem(STORAGE_KEY_CONFIG);
   currentConfig = saved ? JSON.parse(saved) : structuredClone(defaultConfig);
   syncUIToConfig();
@@ -274,7 +287,7 @@ function buildDynamicOsPool(isReaction = false) {
   const p = currentConfig.dogProfile;
   const baseList = isReaction
     ? [...currentConfig.userMessageReactionOs]
-    : [...currentConfig.idleOsThoughts];
+    : [...currentConfig.idleOsThoughts, ...os1000Thoughts];
 
   // 依據使用者輸入的個性欄位動態生成專屬 OS 句型混入台詞庫
   const generated = isReaction
@@ -290,6 +303,18 @@ function buildDynamicOsPool(isReaction = false) {
       ];
 
   return [...baseList, ...generated].filter(Boolean);
+}
+
+// 洗牌袋隨機抽取（確保 1000+ 條不重複輪播完才重新洗牌）
+function pickNextIdleOs() {
+  if (idleShuffleQueue.length === 0) {
+    idleShuffleQueue = buildDynamicOsPool(false);
+    for (let i = idleShuffleQueue.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [idleShuffleQueue[i], idleShuffleQueue[j]] = [idleShuffleQueue[j], idleShuffleQueue[i]];
+    }
+  }
+  return idleShuffleQueue.pop();
 }
 
 function showOsBubble(text) {
@@ -311,9 +336,7 @@ function scheduleNextIdleOs() {
   const max = (currentConfig.osIntervalsSeconds?.max || 16) * 1000;
   const delay = min + Math.random() * (max - min);
   osTimer = setTimeout(() => {
-    const pool = buildDynamicOsPool(false);
-    const pick = pool[Math.floor(Math.random() * pool.length)];
-    showOsBubble(pick);
+    showOsBubble(pickNextIdleOs());
     scheduleNextIdleOs();
   }, delay);
 }
@@ -396,6 +419,7 @@ function initUIEvents() {
     currentConfig.userMessageReactionOs = document.getElementById('set-react-os').value.split('\n').map(s => s.trim()).filter(Boolean);
 
     localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(currentConfig));
+    idleShuffleQueue = [];
     syncUIToConfig();
     drawer.classList.add('hidden');
     showOsBubble(`（開心地吐氣）${currentConfig.dogProfile.name}的新設定記住囉！`);
@@ -404,6 +428,7 @@ function initUIEvents() {
   document.getElementById('btn-reset-config').addEventListener('click', () => {
     localStorage.removeItem(STORAGE_KEY_CONFIG);
     currentConfig = structuredClone(defaultConfig);
+    idleShuffleQueue = [];
     syncUIToConfig();
   });
 
