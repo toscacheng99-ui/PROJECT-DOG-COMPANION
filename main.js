@@ -560,17 +560,17 @@ function initThree() {
               vFurWorldPos = worldPos;
               float hNorm = clamp((worldPos.y - uMinY) / max(uMaxY - uMinY, 0.001), 0.0, 1.0);
 
-              // 1. 「哈哈哈」雙頻率不規則喘氣（高頻快速吐氣 + 低頻換氣起伏）
-              float fastPant = sin(uTime * 15.5) * 0.65 + sin(uTime * 31.0) * 0.2;
-              float slowBreath = sin(uTime * 2.1) * 0.4 + sin(uTime * 0.85) * 0.25;
-              float breathWave = (fastPant * (0.75 + 0.25 * sin(uTime * 1.7)) + slowBreath) * uPantIntensity;
+              // 1. 溫和自然的雙頻率喘氣呼吸（和緩喘氣節奏＋平順換氣起伏）
+              float fastPant = sin(uTime * 9.5) * 0.55 + sin(uTime * 4.8) * 0.25;
+              float slowBreath = sin(uTime * 1.6) * 0.45 + sin(uTime * 0.7) * 0.25;
+              float breathWave = (fastPant * (0.7 + 0.3 * sin(uTime * 1.1)) + slowBreath) * uPantIntensity;
 
               // 權重集中在胸腹與肩膀 (hNorm 0.25 ~ 0.78)，腳掌底部 (hNorm < 0.12) 保持貼地不動
               float chestWeight = smoothstep(0.12, 0.45, hNorm) * (1.0 - smoothstep(0.68, 0.92, hNorm));
               float upperLiftWeight = smoothstep(0.10, 0.85, hNorm);
 
-              worldPos.xz *= (1.0 + breathWave * 0.024 * chestWeight);
-              worldPos.y += breathWave * 0.014 * upperLiftWeight;
+              worldPos.xz *= (1.0 + breathWave * 0.012 * chestWeight);
+              worldPos.y += breathWave * 0.007 * upperLiftWeight;
 
               // 2. 開心撒嬌左右搖擺與微前傾
               if (uWiggle > 0.001) {
